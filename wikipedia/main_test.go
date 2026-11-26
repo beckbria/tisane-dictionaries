@@ -300,6 +300,123 @@ func TestIntegrationWithTisaneBuild(t *testing.T) {
 	}
 }
 
+func TestTitleTier(t *testing.T) {
+	cases := []struct {
+		title string
+		want  int
+	}{
+		{"Albert Einstein", 1},
+		{"What's Up, Doc?! - Vol./Pt.", 1},
+		{"AC/DC", 1},
+		{"O'Brien", 1},
+		{"Foo (bar)", 2},
+		{"A&B", 2},
+		{"C++", 2},
+		{"Title: Subtitle", 2},
+		{"Café", 2},
+		{"1984", 3},
+		{"Apollo 11", 3},
+		{"Foo (1999 film)", 3},
+		{"Café 2000", 3},
+		{"$100", 3},
+	}
+	for _, tc := range cases {
+		if got := TitleTier(tc.title); got != tc.want {
+			t.Errorf("TitleTier(%q) = %d, want %d", tc.title, got, tc.want)
+		}
+	}
+}
+
+func TestTieredSortingOrder(t *testing.T) {
+	tmp := t.TempDir()
+
+	// 1. Single pagetitles file with mixed tiers
+	gzPath := filepath.Join(tmp, "enwiki-20261116-all-titles-in-ns-0.gz")
+	writeGzipFile(t, gzPath, strings.Join([]string{
+		"page_title",
+		"1984",
+		"Foo_(bar)",
+		"Albert_Einstein",
+		"Apollo_11",
+		"Café",
+		"What's_Up,_Doc?!_-_Vol./Pt.",
+		"Foo_(1999_film)",
+		"A&B",
+		"Tea_kettle",
+	}, "\n")+"\n")
+
+	var buf bytes.Buffer
+	bw := bufio.NewWriter(&buf)
+	n, err := ExtractTitlesFromFile(gzPath, bw)
+	if err != nil {
+		t.Fatalf("ExtractTitlesFromFile error: %v", err)
+	}
+	bw.Flush()
+	if n != 9 {
+		t.Fatalf("got %d titles, want 9", n)
+	}
+	want := strings.Join([]string{
+		"Albert Einstein",
+		"What's Up, Doc?! - Vol./Pt.",
+		"Tea kettle",
+		"Foo (bar)",
+		"Café",
+		"A&B",
+		"1984",
+		"Apollo 11",
+		"Foo (1999 film)",
+	}, "\n") + "\n"
+	if buf.String() != want {
+		t.Errorf("sorted pagetitles mismatch:\ngot:\n%s\nwant:\n%s", buf.String(), want)
+	}
+
+	// 2. MediaWiki XML with mixed tiers
+	xmlPath := filepath.Join(tmp, "mixed.xml")
+	xmlData := `<mediawiki>
+  <page><title>2001: A Space Odyssey</title><ns>0</ns><id>1</id></page>
+  <page><title>Python (programming language)</title><ns>0</ns><id>2</id></page>
+  <page><title>Alan Turing</title><ns>0</ns><id>3</id></page>
+</mediawiki>`
+	if err := os.WriteFile(xmlPath, []byte(xmlData), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	bw = bufio.NewWriter(&buf)
+	n, err = ExtractTitlesFromFile(xmlPath, bw)
+	if err != nil {
+		t.Fatalf("ExtractTitlesFromFile(xml) error: %v", err)
+	}
+	bw.Flush()
+	if n != 3 {
+		t.Fatalf("got %d XML titles, want 3", n)
+	}
+	wantXML := "Alan Turing\nPython (programming language)\n2001: A Space Odyssey\n"
+	if buf.String() != wantXML {
+		t.Errorf("sorted XML mismatch:\ngot:\n%s\nwant:\n%s", buf.String(), wantXML)
+	}
+
+	// 3. Multiple local files sort globally across files
+	part1 := filepath.Join(tmp, "enwiki-20261116-part1.gz")
+	part2 := filepath.Join(tmp, "enwiki-20261116-part2.gz")
+	writeGzipFile(t, part1, "page_title\n1984\nFoo_(bar)\nFirst_Basic\n")
+	writeGzipFile(t, part2, "page_title\nApollo_11\nSecond_Basic\nBaz_(qux)\n")
+
+	outTxt := filepath.Join(tmp, "combined.txt")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-o", outTxt, part1, part2}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run failed (%d): %s", code, stderr.String())
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(tmp, "combined-20261116.txt"))
+	if err != nil {
+		t.Fatalf("failed reading combined output: %v", err)
+	}
+	wantCombined := "First Basic\nSecond Basic\nFoo (bar)\nBaz (qux)\n1984\nApollo 11\n"
+	if string(gotBytes) != wantCombined {
+		t.Errorf("multi-file sorted output mismatch:\ngot:\n%s\nwant:\n%s", string(gotBytes), wantCombined)
+	}
+}
+
 func writeGzipFile(t *testing.T, path, content string) {
 	t.Helper()
 	f, err := os.Create(path)

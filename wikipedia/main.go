@@ -129,16 +129,25 @@ func runLocal(files []string, outputPath, dateOverride string, stdout, stderr io
 		return 1
 	}
 
+	tw := NewTieredTitleWriter(bw)
+	defer tw.Close()
+
 	var totalTitles int64
 	for _, f := range files {
 		fmt.Fprintf(stdout, "Extracting titles from %s...\n", f)
-		n, err := ExtractTitlesFromFile(f, bw)
+		n, err := extractTitlesToWriter(f, tw)
 		if err != nil {
 			outFile.Close()
 			fmt.Fprintf(stderr, "tisane-wiki: %v\n", err)
 			return 1
 		}
 		totalTitles += n
+	}
+
+	if err := tw.Finalize(); err != nil {
+		outFile.Close()
+		fmt.Fprintf(stderr, "tisane-wiki: failed finalizing sorted output: %v\n", err)
+		return 1
 	}
 
 	if err := bw.Flush(); err != nil {

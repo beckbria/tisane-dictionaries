@@ -13,9 +13,23 @@ import (
 )
 
 // ExtractTitlesFromFile reads a Wikipedia dump file (plain, .gz, or .bz2;
-// pagetitles text or MediaWiki XML) and writes one article title per line to w.
-// Returns the number of titles written.
+// pagetitles text or MediaWiki XML) and writes one article title per line to w,
+// sorted by priority tier. Returns the number of titles written.
 func ExtractTitlesFromFile(path string, w *bufio.Writer) (int64, error) {
+	tw := NewTieredTitleWriter(w)
+	defer tw.Close()
+
+	n, err := extractTitlesToWriter(path, tw)
+	if err != nil {
+		return n, err
+	}
+	if err := tw.Finalize(); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
+func extractTitlesToWriter(path string, tw *TieredTitleWriter) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, fmt.Errorf("failed to open %s: %w", path, err)
@@ -66,9 +80,9 @@ func ExtractTitlesFromFile(path string, w *bufio.Writer) (int64, error) {
 	}
 
 	if isXML {
-		return extractFromMediaWikiXML(contentReader, w)
+		return extractFromMediaWikiXML(contentReader, tw)
 	}
-	return extractFromPageTitles(contentReader, w)
+	return extractFromPageTitles(contentReader, tw)
 }
 
 func looksLikeXML(br *bufio.Reader) (bool, error) {
@@ -80,7 +94,7 @@ func looksLikeXML(br *bufio.Reader) (bool, error) {
 	return len(trimmed) > 0 && trimmed[0] == '<', nil
 }
 
-func extractFromPageTitles(br *bufio.Reader, w *bufio.Writer) (int64, error) {
+func extractFromPageTitles(br *bufio.Reader, tw *TieredTitleWriter) (int64, error) {
 	var count int64
 	firstLine := true
 
@@ -99,10 +113,7 @@ func extractFromPageTitles(br *bufio.Reader, w *bufio.Writer) (int64, error) {
 			}
 			if trimmed != "" {
 				title := strings.ReplaceAll(trimmed, "_", " ")
-				if _, wErr := w.WriteString(title); wErr != nil {
-					return count, wErr
-				}
-				if wErr := w.WriteByte('\n'); wErr != nil {
+				if wErr := tw.WriteTitle(title); wErr != nil {
 					return count, wErr
 				}
 				count++
@@ -118,7 +129,7 @@ func extractFromPageTitles(br *bufio.Reader, w *bufio.Writer) (int64, error) {
 	return count, nil
 }
 
-func extractFromMediaWikiXML(r io.Reader, w *bufio.Writer) (int64, error) {
+func extractFromMediaWikiXML(r io.Reader, tw *TieredTitleWriter) (int64, error) {
 	dec := xml.NewDecoder(r)
 	var (
 		count   int64
@@ -166,10 +177,7 @@ func extractFromMediaWikiXML(r io.Reader, w *bufio.Writer) (int64, error) {
 				if inPage && strings.TrimSpace(ns) == "0" {
 					cleanTitle := strings.TrimSpace(title)
 					if cleanTitle != "" {
-						if _, wErr := w.WriteString(cleanTitle); wErr != nil {
-							return count, wErr
-						}
-						if wErr := w.WriteByte('\n'); wErr != nil {
+						if wErr := tw.WriteTitle(cleanTitle); wErr != nil {
 							return count, wErr
 						}
 						count++

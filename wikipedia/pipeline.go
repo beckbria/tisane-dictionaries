@@ -113,6 +113,9 @@ func runDownloadPipelineWithHook(
 		}
 	}()
 
+	tw := NewTieredTitleWriter(outWriter)
+	defer tw.Close()
+
 	var totalTitles int64
 	for shard := range readyCh {
 		if shard.err != nil {
@@ -127,7 +130,7 @@ func runDownloadPipelineWithHook(
 		if logOut != nil {
 			fmt.Fprintf(logOut, "Processing  [%d/%d]: %s\n", shard.index+1, len(urls), filepath.Base(shard.path))
 		}
-		n, err := ExtractTitlesFromFile(shard.path, outWriter)
+		n, err := extractTitlesToWriter(shard.path, tw)
 
 		if !keepFiles {
 			if rmErr := os.Remove(shard.path); rmErr != nil && !os.IsNotExist(rmErr) && err == nil {
@@ -150,6 +153,10 @@ func runDownloadPipelineWithHook(
 			return totalTitles, err
 		}
 		totalTitles += n
+	}
+
+	if err := tw.Finalize(); err != nil {
+		return totalTitles, fmt.Errorf("failed finalizing sorted output: %w", err)
 	}
 
 	return totalTitles, nil
